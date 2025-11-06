@@ -1,0 +1,460 @@
+import streamlit as st
+import json
+from datetime import datetime
+from typing import List, Dict, Optional
+
+class Product:
+    """Represents a product in the store"""
+    def __init__(self, id: int, name: str, price: float, description: str, category: str, image_url: str = ""):
+        self.id = id
+        self.name = name
+        self.price = price
+        self.description = description
+        self.category = category
+        self.image_url = image_url
+    
+    def to_dict(self) -> Dict:
+        return {
+            'id': self.id,
+            'name': self.name,
+            'price': self.price,
+            'description': self.description,
+            'category': self.category,
+            'image_url': self.image_url
+        }
+    
+    @classmethod
+    def from_dict(cls, data: Dict):
+        return cls(**data)
+
+class CartItem:
+    """Represents an item in the shopping cart"""
+    def __init__(self, product: Product, quantity: int = 1):
+        self.product = product
+        self.quantity = quantity
+    
+    @property
+    def total_price(self) -> float:
+        return self.product.price * self.quantity
+    
+    def to_dict(self) -> Dict:
+        return {
+            'product': self.product.to_dict(),
+            'quantity': self.quantity
+        }
+    
+    @classmethod
+    def from_dict(cls, data: Dict):
+        product = Product.from_dict(data['product'])
+        return cls(product, data['quantity'])
+
+class ShoppingCart:
+    """Manages the shopping cart operations"""
+    def __init__(self):
+        self.items: List[CartItem] = []
+    
+    def add_item(self, product: Product, quantity: int = 1) -> None:
+        """Add a product to the cart or update quantity if already exists"""
+        for item in self.items:
+            if item.product.id == product.id:
+                item.quantity += quantity
+                return
+        
+        self.items.append(CartItem(product, quantity))
+    
+    def remove_item(self, product_id: int) -> None:
+        """Remove an item from the cart"""
+        self.items = [item for item in self.items if item.product.id != product_id]
+    
+    def update_quantity(self, product_id: int, quantity: int) -> None:
+        """Update the quantity of an item in the cart"""
+        for item in self.items:
+            if item.product.id == product_id:
+                if quantity <= 0:
+                    self.remove_item(product_id)
+                else:
+                    item.quantity = quantity
+                return
+    
+    def clear(self) -> None:
+        """Clear all items from the cart"""
+        self.items.clear()
+    
+    @property
+    def total_items(self) -> int:
+        """Get total number of items in cart"""
+        return sum(item.quantity for item in self.items)
+    
+    @property
+    def subtotal(self) -> float:
+        """Calculate subtotal of all items"""
+        return sum(item.total_price for item in self.items)
+    
+    @property
+    def tax(self) -> float:
+        """Calculate tax (assuming 8.5% tax rate)"""
+        return self.subtotal * 0.085
+    
+    @property
+    def total(self) -> float:
+        """Calculate total including tax"""
+        return self.subtotal + self.tax
+    
+    def is_empty(self) -> bool:
+        """Check if cart is empty"""
+        return len(self.items) == 0
+
+class Order:
+    """Represents a completed order"""
+    def __init__(self, cart: ShoppingCart, customer_info: Dict):
+        self.order_id = f"ORD-{datetime.now().strftime('%Y%m%d-%H%M%S')}"
+        self.items = cart.items.copy()
+        self.subtotal = cart.subtotal
+        self.tax = cart.tax
+        self.total = cart.total
+        self.customer_info = customer_info
+        self.order_date = datetime.now()
+    
+    def to_dict(self) -> Dict:
+        return {
+            'order_id': self.order_id,
+            'items': [item.to_dict() for item in self.items],
+            'subtotal': self.subtotal,
+            'tax': self.tax,
+            'total': self.total,
+            'customer_info': self.customer_info,
+            'order_date': self.order_date.isoformat()
+        }
+
+class Store:
+    """Manages the store products and operations"""
+    def __init__(self):
+        self.products = self._initialize_products()
+    
+    def _initialize_products(self) -> List[Product]:
+        """Initialize with sample products"""
+        return [
+            Product(1, "Laptop", 19999.99, "High-performance laptop", "Electronics", "💻"),
+            Product(2, "Smartphone", 9699.99, "Latest smartphone", "Electronics", "📱"),
+            Product(3, "Headphones", 1149.99, "Noise-cancelling headphones", "Electronics", "🎧"),
+            Product(4, "Coffee Mug", 112.99, "Ceramic coffee mug", "Home", "☕"),
+            Product(5, "T-Shirt", 240.99, "Cotton t-shirt", "Clothing", "👕"),
+            Product(6, "Book", 190.99, "Bestselling novel", "Books", "📚"),
+            Product(7, "Water Bottle", 100.99, "Stainless steel water bottle", "Sports", "💧"),
+            Product(8, "Backpack", 799.99, "Durable backpack", "Travel", "🎒")
+        ]
+    
+    def get_product_by_id(self, product_id: int) -> Optional[Product]:
+        """Get product by ID"""
+        for product in self.products:
+            if product.id == product_id:
+                return product
+        return None
+    
+    def get_products_by_category(self, category: str) -> List[Product]:
+        """Get products by category"""
+        return [product for product in self.products if product.category == category]
+
+def initialize_session_state():
+    """Initialize session state variables"""
+    if 'cart' not in st.session_state:
+        st.session_state.cart = ShoppingCart()
+    if 'store' not in st.session_state:
+        st.session_state.store = Store()
+    if 'order_history' not in st.session_state:
+        st.session_state.order_history = []
+    if 'current_page' not in st.session_state:
+        st.session_state.current_page = "Products"
+
+def display_products():
+    """Display products in a grid layout"""
+    st.header("🛍️ Products")
+    
+    # Category filter
+    categories = ["All"] + list(set(product.category for product in st.session_state.store.products))
+    selected_category = st.selectbox("Filter by Category", categories)
+    
+    # Filter products
+    if selected_category == "All":
+        products_to_display = st.session_state.store.products
+    else:
+        products_to_display = st.session_state.store.get_products_by_category(selected_category)
+    
+    # Display products in columns
+    cols = st.columns(3)
+    for idx, product in enumerate(products_to_display):
+        with cols[idx % 3]:
+            with st.container():
+                st.subheader(f"{product.image_url} {product.name}")
+                st.write(product.description)
+                st.write(f"**₹{product.price:.2f}**")
+                
+                # Quantity selector
+                col1, col2 = st.columns([2, 1])
+                with col1:
+                    quantity = st.number_input(
+                        "Quantity",
+                        min_value=1,
+                        max_value=10,
+                        value=1,
+                        key=f"qty_{product.id}"
+                    )
+                with col2:
+                    if st.button("Add to Cart", key=f"add_{product.id}"):
+                        st.session_state.cart.add_item(product, quantity)
+                        st.success(f"Added {quantity} {product.name} to cart!")
+                        st.rerun()
+
+def display_cart():
+    """Display shopping cart contents"""
+    st.header("🛒 Shopping Cart")
+    
+    cart = st.session_state.cart
+    
+    if cart.is_empty():
+        st.info("Your cart is empty!")
+        return
+    
+    # Display cart items
+    for item in cart.items:
+        col1, col2, col3, col4 = st.columns([3, 2, 2, 1])
+        
+        with col1:
+            st.write(f"**{item.product.name}**")
+            st.write(f"₹{item.product.price:.2f} each")
+        
+        with col2:
+            new_quantity = st.number_input(
+                "Qty", 
+                min_value=1, 
+                max_value=10, 
+                value=item.quantity,
+                key=f"cart_qty_{item.product.id}"
+            )
+            if new_quantity != item.quantity:
+                cart.update_quantity(item.product.id, new_quantity)
+                st.rerun()
+        
+        with col3:
+            st.write(f"**₹{item.total_price:.2f}**")
+        
+        with col4:
+            if st.button("❌", key=f"remove_{item.product.id}"):
+                cart.remove_item(item.product.id)
+                st.rerun()
+    
+    st.divider()
+    
+    # Cart summary
+    col1, col2 = st.columns(2)
+
+    with col1:
+        st.subheader("Cart Summary")
+        st.write(f"Subtotal: ₹{cart.subtotal:.2f}")
+        st.write(f"Tax (8.5%): ₹{cart.tax:.2f}")
+        st.write(f"**Total: ₹{cart.total:.2f}**")
+
+        if st.button("🔄 Clear Cart"):
+            cart.clear()
+            st.rerun()
+
+    with col2:
+        st.subheader("Proceed to Checkout")
+        if st.button("🚀 Checkout", type="primary"):
+            st.session_state.current_page = "Checkout"
+            st.rerun()
+
+def display_checkout():
+    """Display checkout form"""
+    st.header("💰 Checkout")
+    
+    cart = st.session_state.cart
+    
+    if cart.is_empty():
+        st.warning("Your cart is empty! Add some products first.")
+        st.session_state.current_page = "Products"
+        st.rerun()
+        return
+    
+    # Display order summary
+    st.subheader("Order Summary")
+    for item in cart.items:
+        st.write(f"{item.product.name} x {item.quantity}: ₹{item.total_price:.2f}")
+
+    st.write(f"**Total: ₹{cart.total:.2f}**")
+    
+    # Customer information form
+    st.subheader("Shipping Information")
+    
+    with st.form("checkout_form"):
+        col1, col2 = st.columns(2)
+        
+        with col1:
+            first_name = st.text_input("First Name", placeholder="John")
+            email = st.text_input("Email", placeholder="john@example.com")
+            address = st.text_area("Address", placeholder="123 Main St")
+        
+        with col2:
+            last_name = st.text_input("Last Name", placeholder="Doe")
+            phone = st.text_input("Phone", placeholder="+1 (555) 123-4567")
+            city_zip = st.columns(2)
+            with city_zip[0]:
+                city = st.text_input("City", placeholder="New York")
+            with city_zip[1]:
+                zip_code = st.text_input("ZIP Code", placeholder="10001")
+        
+        # Shipping method
+        shipping_method = st.selectbox(
+            "Shipping Method",
+            ["Standard Shipping (Free)", "Express Shipping (₹9.99)", "Next Day (₹19.99)"]
+        )
+        
+        # Terms and conditions
+        agree_terms = st.checkbox("I agree to the terms and conditions")
+        
+        submitted = st.form_submit_button("Place Order", type="primary")
+        
+        if submitted:
+            if not all([first_name, last_name, email, address, city, zip_code]):
+                st.error("Please fill in all required fields.")
+            elif not agree_terms:
+                st.error("Please agree to the terms and conditions.")
+            else:
+                # Create order
+                customer_info = {
+                    'first_name': first_name,
+                    'last_name': last_name,
+                    'email': email,
+                    'phone': phone,
+                    'address': address,
+                    'city': city,
+                    'zip_code': zip_code,
+                    'shipping_method': shipping_method
+                }
+                
+                order = Order(cart, customer_info)
+                st.session_state.order_history.append(order)
+                
+                # Clear cart and show confirmation
+                cart.clear()
+                st.session_state.current_page = "Order Confirmation"
+                st.session_state.last_order = order
+                st.rerun()
+
+def display_order_confirmation():
+    """Display order confirmation"""
+    order = st.session_state.last_order
+    
+    st.header("✅ Order Confirmed!")
+    st.balloons()
+    
+    st.success(f"Thank you for your order! Your order ID is: **{order.order_id}**")
+    
+    st.subheader("Order Details")
+    col1, col2 = st.columns(2)
+    
+    with col1:
+        st.write("**Items:**")
+        for item in order.items:
+            st.write(f"- {item.product.name} x {item.quantity}: ₹{item.total_price:.2f}")
+    
+    with col2:
+        st.write("**Summary:**")
+        st.write(f"Subtotal: ₹{order.subtotal:.2f}")
+        st.write(f"Tax: ₹{order.tax:.2f}")
+        st.write(f"**Total: ₹{order.total:.2f}**")
+    
+    st.subheader("Shipping Information")
+    customer_info = order.customer_info
+    st.write(f"**{customer_info['first_name']} {customer_info['last_name']}**")
+    st.write(customer_info['address'])
+    st.write(f"{customer_info['city']}, {customer_info['zip_code']}")
+    st.write(f"Email: {customer_info['email']}")
+    st.write(f"Phone: {customer_info['phone']}")
+    
+    if st.button("🛍️ Continue Shopping"):
+        st.session_state.current_page = "Products"
+        st.rerun()
+
+def display_order_history():
+    """Display order history"""
+    st.header("📋 Order History")
+    
+    if not st.session_state.order_history:
+        st.info("No orders yet. Start shopping!")
+        return
+    
+    for order in reversed(st.session_state.order_history):
+        with st.expander(f"Order {order.order_id} - {order.order_date.strftime('%Y-%m-%d %H:%M')}"):
+            col1, col2 = st.columns(2)
+            
+            with col1:
+                st.write("**Items:**")
+                for item in order.items:
+                    st.write(f"- {item.product.name} x {item.quantity}")
+            
+            with col2:
+                st.write("**Total:**")
+                st.write(f"₹{order.total:.2f}")
+
+def main():
+    """Main application function"""
+    st.set_page_config(
+        page_title="Shopping Cart App",
+        page_icon="🛒",
+        layout="wide",
+        initial_sidebar_state="expanded"
+    )
+    
+    # Initialize session state
+    initialize_session_state()
+    
+    # Sidebar navigation
+    st.sidebar.title("🛒 Shopping Cart")
+    
+    # Cart summary in sidebar
+    cart = st.session_state.cart
+    st.sidebar.subheader(f"Cart ({cart.total_items} items)")
+    st.sidebar.write(f"Total: ₹{cart.total:.2f}")
+    
+    # Navigation
+    page_options = {
+        "Products": "🛍️",
+        "Cart": "🛒", 
+        "Checkout": "💰",
+        "Order History": "📋"
+    }
+    
+    if "last_order" in st.session_state:
+        page_options["Order Confirmation"] = "✅"
+    
+    selected_page = st.sidebar.radio("Navigate", list(page_options.keys()))
+    st.session_state.current_page = selected_page
+    
+    # Display current page
+    if st.session_state.current_page == "Products":
+        display_products()
+    elif st.session_state.current_page == "Cart":
+        display_cart()
+    elif st.session_state.current_page == "Checkout":
+        display_checkout()
+    elif st.session_state.current_page == "Order Confirmation":
+        display_order_confirmation()
+    elif st.session_state.current_page == "Order History":
+        display_order_history()
+    
+    # Quick actions in sidebar
+    st.sidebar.divider()
+    st.sidebar.subheader("Quick Actions")
+    
+    if not cart.is_empty():
+        if st.sidebar.button("Clear Cart"):
+            cart.clear()
+            st.rerun()
+    
+    if st.sidebar.button("View Order History"):
+        st.session_state.current_page = "Order History"
+        st.rerun()
+
+if __name__ == "__main__":
+    main()
